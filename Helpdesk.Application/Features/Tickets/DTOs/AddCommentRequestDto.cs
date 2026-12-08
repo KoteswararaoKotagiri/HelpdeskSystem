@@ -1,14 +1,12 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+﻿using System.ComponentModel.DataAnnotations;
 
 namespace Helpdesk.Application.Features.Tickets.DTOs
 {
     public class AddCommentRequestDto
     {
-        public string Body { get; set; }
+        [Required]
+        [StringLength(4000)]
+        public string Body { get; set; } = string.Empty;
 
         public bool IsInternal { get; set; }
     }

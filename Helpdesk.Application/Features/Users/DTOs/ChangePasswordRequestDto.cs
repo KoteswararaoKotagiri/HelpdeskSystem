@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Helpdesk.Application.Common;
 
 namespace Helpdesk.Application.Features.Users.DTOs
 {
@@ -8,10 +9,11 @@ namespace Helpdesk.Application.Features.Users.DTOs
         public string CurrentPassword { get; set; } = string.Empty;
 
         [Required]
-        [MinLength(6, ErrorMessage = "New password must be at least 6 characters.")]
+        [StrongPassword]
         public string NewPassword { get; set; } = string.Empty;
 
         [Required]
+        [Compare(nameof(NewPassword), ErrorMessage = "New password and confirmation do not match.")]
         public string ConfirmPassword { get; set; } = string.Empty;
     }
 }

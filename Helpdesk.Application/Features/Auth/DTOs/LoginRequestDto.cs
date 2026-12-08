@@ -1,15 +1,15 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+﻿using System.ComponentModel.DataAnnotations;
 
 namespace Helpdesk.Application.Features.Auth.DTOs
 {
     public class LoginRequestDto
     {
-        public string Email { get; set; }
+        [Required]
+        [StringLength(256)]
+        public string Email { get; set; } = string.Empty;
 
-        public string Password { get; set; }
+        [Required]
+        [StringLength(200)]
+        public string Password { get; set; } = string.Empty;
     }
 }

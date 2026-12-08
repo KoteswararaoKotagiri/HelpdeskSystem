@@ -1,9 +1,7 @@
-using System;
-using System.Linq;
-using System.Threading.Tasks;
 using Helpdesk.Application.Common;
 using Helpdesk.Application.Features.Users.DTOs;
 using Helpdesk.Application.Interfaces;
+using Helpdesk.Domain.Entities.Identity;
 using Helpdesk.Persistence.Contexts;
 using Microsoft.EntityFrameworkCore;
 
@@ -14,13 +12,13 @@ namespace Helpdesk.Persistence.Services
     // matching the existing PasswordHasher / DbInitializer approach.
     public class UserService : IUserService
     {
-        private const int MinPasswordLength = 6;
-
         private readonly HelpdeskDbContext _context;
+        private readonly ICurrentUserService _currentUser;
 
-        public UserService(HelpdeskDbContext context)
+        public UserService(HelpdeskDbContext context, ICurrentUserService currentUser)
         {
             _context = context;
+            _currentUser = currentUser;
         }
 
         public async Task<Result<PagedResult<UserListItemDto>>> GetUsersAsync(UserListQueryDto query)
@@ -101,6 +99,45 @@ namespace Helpdesk.Persistence.Services
                 : Result<UserDetailDto>.Success(user);
         }
 
+        // An admin creates a user and picks the role. (Self sign-up always creates an Employee.)
+        public async Task<Result<UserDetailDto>> CreateUserAsync(CreateUserRequestDto request)
+        {
+            var email = NormalizeEmail(request.Email);
+
+            if (await _context.Users.AnyAsync(u => u.Email == email))
+            {
+                return Result<UserDetailDto>.Conflict("This email is already registered.");
+            }
+
+            if (!await RoleIsUsableAsync(request.RoleId))
+            {
+                return Result<UserDetailDto>.Invalid("Role not found.");
+            }
+
+            if (!await DepartmentIsUsableAsync(request.DepartmentId))
+            {
+                return Result<UserDetailDto>.Invalid("Department not found.");
+            }
+
+            var user = new User
+            {
+                Id = Guid.NewGuid(),
+                FirstName = request.FirstName.Trim(),
+                LastName = request.LastName.Trim(),
+                Email = email,
+                PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password),
+                RoleId = request.RoleId,
+                DepartmentId = request.DepartmentId,
+                IsActive = true,
+                CreatedOn = DateTime.UtcNow
+            };
+
+            _context.Users.Add(user);
+            await _context.SaveChangesAsync();
+
+            return await GetUserByIdAsync(user.Id);
+        }
+
         public async Task<Result<UserDetailDto>> UpdateUserAsync(Guid id, UpdateUserRequestDto request)
         {
             var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == id);
@@ -109,23 +146,29 @@ namespace Helpdesk.Persistence.Services
                 return Result<UserDetailDto>.NotFound("User not found.");
             }
 
+            if (!request.IsActive && IsSelf(id))
+            {
+                return Result<UserDetailDto>.Invalid(CannotLockYourselfOut);
+            }
+
+            var email = NormalizeEmail(request.Email);
+
             var emailInUse = await _context.Users
-                .AnyAsync(u => u.Email == request.Email && u.Id != id);
+                .AnyAsync(u => u.Email == email && u.Id != id);
             if (emailInUse)
             {
                 return Result<UserDetailDto>.Conflict("Email is already in use by another user.");
             }
 
-            var departmentExists = await _context.Departments
-                .AnyAsync(d => d.Id == request.DepartmentId);
-            if (!departmentExists)
+            // Keeping the same department is always fine, even if it was switched off since.
+            if (request.DepartmentId != user.DepartmentId && !await DepartmentIsUsableAsync(request.DepartmentId))
             {
                 return Result<UserDetailDto>.Invalid("Department not found.");
             }
 
-            user.FirstName = request.FirstName;
-            user.LastName = request.LastName;
-            user.Email = request.Email;
+            user.FirstName = request.FirstName.Trim();
+            user.LastName = request.LastName.Trim();
+            user.Email = email;
             user.DepartmentId = request.DepartmentId;
             user.IsActive = request.IsActive;
             user.ModifiedOn = DateTime.UtcNow;
@@ -141,6 +184,11 @@ namespace Helpdesk.Persistence.Services
             if (user is null)
             {
                 return Result<UserDetailDto>.NotFound("User not found.");
+            }
+
+            if (!isActive && IsSelf(id))
+            {
+                return Result<UserDetailDto>.Invalid(CannotLockYourselfOut);
             }
 
             user.IsActive = isActive;
@@ -159,8 +207,12 @@ namespace Helpdesk.Persistence.Services
                 return Result<UserDetailDto>.NotFound("User not found.");
             }
 
-            var roleExists = await _context.Roles.AnyAsync(r => r.Id == roleId);
-            if (!roleExists)
+            if (roleId != user.RoleId && IsSelf(id))
+            {
+                return Result<UserDetailDto>.Invalid(CannotLockYourselfOut);
+            }
+
+            if (roleId != user.RoleId && !await RoleIsUsableAsync(roleId))
             {
                 return Result<UserDetailDto>.Invalid("Role not found.");
             }
@@ -181,8 +233,7 @@ namespace Helpdesk.Persistence.Services
                 return Result<UserDetailDto>.NotFound("User not found.");
             }
 
-            var departmentExists = await _context.Departments.AnyAsync(d => d.Id == departmentId);
-            if (!departmentExists)
+            if (departmentId != user.DepartmentId && !await DepartmentIsUsableAsync(departmentId))
             {
                 return Result<UserDetailDto>.Invalid("Department not found.");
             }
@@ -195,16 +246,12 @@ namespace Helpdesk.Persistence.Services
             return await GetUserByIdAsync(id);
         }
 
+        // The password rule itself is checked on the request (StrongPasswordAttribute).
         public async Task<Result> ChangePasswordAsync(Guid userId, ChangePasswordRequestDto request)
         {
             if (request.NewPassword != request.ConfirmPassword)
             {
                 return Result.Invalid("New password and confirmation do not match.");
-            }
-
-            if (request.NewPassword.Length < MinPasswordLength)
-            {
-                return Result.Invalid($"New password must be at least {MinPasswordLength} characters.");
             }
 
             var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == userId);
@@ -236,22 +283,39 @@ namespace Helpdesk.Persistence.Services
                 return Result<UserDetailDto>.NotFound("User not found.");
             }
 
+            var email = NormalizeEmail(request.Email);
+
             var emailInUse = await _context.Users
-                .AnyAsync(u => u.Email == request.Email && u.Id != userId);
+                .AnyAsync(u => u.Email == email && u.Id != userId);
             if (emailInUse)
             {
                 return Result<UserDetailDto>.Conflict("Email is already in use by another user.");
             }
 
-            user.FirstName = request.FirstName;
-            user.LastName = request.LastName;
-            user.Email = request.Email;
+            user.FirstName = request.FirstName.Trim();
+            user.LastName = request.LastName.Trim();
+            user.Email = email;
             user.ModifiedOn = DateTime.UtcNow;
 
             await _context.SaveChangesAsync();
 
             return await GetUserByIdAsync(userId);
         }
+
+        // An admin cannot switch off their own account or change their own role, so the system
+        // can never end up without an admin. Another admin has to do it.
+        private const string CannotLockYourselfOut =
+            "You cannot deactivate your own account or change your own role. Ask another admin.";
+
+        private bool IsSelf(Guid userId) => _currentUser.UserIdOrNull == userId;
+
+        private static string NormalizeEmail(string email) => email.Trim().ToLowerInvariant();
+
+        private Task<bool> RoleIsUsableAsync(Guid roleId) =>
+            _context.Roles.AnyAsync(r => r.Id == roleId && r.IsActive && !r.IsDeleted);
+
+        private Task<bool> DepartmentIsUsableAsync(Guid departmentId) =>
+            _context.Departments.AnyAsync(d => d.Id == departmentId && d.IsActive && !d.IsDeleted);
 
         // Single source of truth for the detail projection, reused after every mutation.
         private Task<UserDetailDto?> LoadDetailAsync(Guid id)
@@ -272,7 +336,7 @@ namespace Helpdesk.Persistence.Services
                     IsActive = u.IsActive,
                     CreatedOn = u.CreatedOn,
                     LastUpdated = u.ModifiedOn,
-                    LastLoginAt = null
+                    LastLoginAt = u.LastLoginAt
                 })
                 .FirstOrDefaultAsync();
         }

@@ -1,6 +1,6 @@
 @Helpdesk.API_HostAddress = http://localhost:5220
 
-GET {{Helpdesk.API_HostAddress}}/weatherforecast/
+GET {{Helpdesk.API_HostAddress}}/api/master/departments
 Accept: application/json
 
 ###

@@ -4,6 +4,9 @@ namespace Helpdesk.Application.Configuration
     // retention are all configuration-driven.
     public class HangfireSettings
     {
+        // False runs the API without background jobs (no Hangfire tables, no dashboard).
+        public bool Enabled { get; set; } = true;
+
         public string DashboardPath { get; set; } = "/hangfire";
 
         // 0 = Hangfire default (based on processor count).
@@ -38,7 +41,7 @@ namespace Helpdesk.Application.Configuration
 
         public int OrphanFileRetentionDays { get; set; } = 7;
 
-        // Relative to the application's working directory.
-        public string UploadsPath { get; set; } = "wwwroot/uploads/tickets";
+        // Relative to the application's working directory. Must be the folder LocalFileStorageService saves to.
+        public string UploadsPath { get; set; } = "App_Data/uploads/tickets";
     }
 }

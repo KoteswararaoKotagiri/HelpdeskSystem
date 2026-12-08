@@ -1,5 +1,3 @@
-using System;
-
 namespace Helpdesk.Application.Features.AuditLogs.DTOs
 {
     public class AuditLogDto
@@ -16,13 +14,11 @@ namespace Helpdesk.Application.Features.AuditLogs.DTOs
 
         public Guid EntityId { get; set; }
 
-        // The current schema stores a single change payload, mapped to NewValue.
-        // OldValue / IpAddress have no column yet, so they stay null until the schema tracks them.
-        public string? OldValue { get; set; }
+        // Something a person can recognise the record by. For tickets this is the ticket number.
+        public string EntityLabel { get; set; } = string.Empty;
 
-        public string? NewValue { get; set; }
-
-        public string? IpAddress { get; set; }
+        // What happened, in plain words.
+        public string Description { get; set; } = string.Empty;
 
         public DateTime CreatedOn { get; set; }
     }

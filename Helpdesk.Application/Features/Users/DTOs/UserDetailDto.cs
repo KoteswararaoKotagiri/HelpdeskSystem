@@ -28,7 +28,7 @@ namespace Helpdesk.Application.Features.Users.DTOs
 
         public DateTime? LastUpdated { get; set; }
 
-        // The current schema has no last-login column, so this stays null until the field is tracked.
+        // Set every time the user signs in. Null until the first sign-in.
         public DateTime? LastLoginAt { get; set; }
     }
 }

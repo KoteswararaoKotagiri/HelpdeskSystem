@@ -1,10 +1,5 @@
 ﻿using Helpdesk.Domain.Common;
 using Helpdesk.Domain.Entities.Identity;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Helpdesk.Domain.Entities.Tickets
 {
@@ -12,20 +7,20 @@ namespace Helpdesk.Domain.Entities.Tickets
     {
         public Guid TicketId { get; set; }
 
-        public Ticket Ticket { get; set; }
+        public Ticket Ticket { get; set; } = null!;
 
-        public string OriginalFileName { get; set; }
+        public string OriginalFileName { get; set; } = string.Empty;
 
-        public string StoredFileName { get; set; }
+        public string StoredFileName { get; set; } = string.Empty;
 
-        public string FilePath { get; set; }
+        public string FilePath { get; set; } = string.Empty;
 
-        public string ContentType { get; set; }
+        public string ContentType { get; set; } = string.Empty;
 
         public long FileSize { get; set; }
 
         public Guid UploadedByUserId { get; set; }
 
-        public User UploadedByUser { get; set; }
+        public User UploadedByUser { get; set; } = null!;
     }
 }

@@ -1,16 +1,16 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+﻿using System.ComponentModel.DataAnnotations;
 
 namespace Helpdesk.Application.Features.Tickets.DTOs
 {
     public class TicketRequestDto
     {
-        public string Title { get; set; }
+        [Required]
+        [StringLength(200, MinimumLength = 3)]
+        public string Title { get; set; } = string.Empty;
 
-        public string Description { get; set; }
+        [Required]
+        [StringLength(4000)]
+        public string Description { get; set; } = string.Empty;
 
         public Guid PriorityId { get; set; }
 

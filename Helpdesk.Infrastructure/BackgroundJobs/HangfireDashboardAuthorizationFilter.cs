@@ -1,3 +1,4 @@
+using Helpdesk.Domain.Common;
 using Hangfire.Dashboard;
 
 namespace Helpdesk.Infrastructure.BackgroundJobs
@@ -22,7 +23,7 @@ namespace Helpdesk.Infrastructure.BackgroundJobs
 
             var httpContext = context.GetHttpContext();
             return httpContext.User?.Identity?.IsAuthenticated == true
-                && httpContext.User.IsInRole("Admin");
+                && httpContext.User.IsInRole(RoleNames.Admin);
         }
     }
 }

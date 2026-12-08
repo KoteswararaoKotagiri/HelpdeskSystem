@@ -1,20 +1,16 @@
 ﻿using Helpdesk.Domain.Common;
+using Helpdesk.Domain.Entities.Identity;
 using Helpdesk.Domain.Entities.Masters;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Helpdesk.Domain.Entities.Tickets
 {
     public class Ticket : BaseEntity
     {
-        public string TicketNumber { get; set; }
+        public string TicketNumber { get; set; } = string.Empty;
 
-        public string Title { get; set; }
+        public string Title { get; set; } = string.Empty;
 
-        public string Description { get; set; }
+        public string Description { get; set; } = string.Empty;
 
         public Guid StatusId { get; set; }
 
@@ -26,14 +22,24 @@ namespace Helpdesk.Domain.Entities.Tickets
 
         public Guid? AssignedToUserId { get; set; }
 
+        // Resolution deadline, fixed when the ticket is created (from the priority's SLA hours).
         public DateTime? DueDate { get; set; }
 
-        public TicketStatus Status { get; set; }
+        // When the ticket reached a finished status (Resolved / Closed). Cleared when it is reopened.
+        public DateTime? ResolvedOn { get; set; }
 
-        public TicketPriority Priority { get; set; }
+        public TicketStatus Status { get; set; } = null!;
 
-        public TicketCategory Category { get; set; }
-        public ICollection<TicketComment> Comments { get; set; }
-        public ICollection<TicketAttachment> Attachments { get; set; }
+        public TicketPriority Priority { get; set; } = null!;
+
+        public TicketCategory Category { get; set; } = null!;
+
+        public User CreatedByUser { get; set; } = null!;
+
+        public User? AssignedToUser { get; set; }
+
+        public ICollection<TicketComment> Comments { get; set; } = new List<TicketComment>();
+
+        public ICollection<TicketAttachment> Attachments { get; set; } = new List<TicketAttachment>();
     }
 }

@@ -1,3 +1,4 @@
+using Helpdesk.Domain.Common;
 using System;
 using System.Linq;
 using System.Threading.Tasks;
@@ -50,7 +51,7 @@ namespace Helpdesk.Persistence.Jobs
             }
 
             var adminEmails = await _context.Users
-                .Where(u => u.IsActive && u.Role.Name == "Admin")
+                .Where(u => u.IsActive && u.Role.Name == RoleNames.Admin)
                 .Select(u => u.Email)
                 .ToListAsync();
 

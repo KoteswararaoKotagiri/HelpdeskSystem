@@ -18,21 +18,24 @@ namespace Helpdesk.Persistence.Services
     {
         private readonly HelpdeskDbContext _context;
         private readonly ISlaCalculator _calculator;
+        private readonly ICurrentUserService _currentUser;
         private readonly SlaSettings _settings;
 
         public SlaService(
             HelpdeskDbContext context,
             ISlaCalculator calculator,
+            ICurrentUserService currentUser,
             IOptions<SlaSettings> settings)
         {
             _context = context;
             _calculator = calculator;
+            _currentUser = currentUser;
             _settings = settings.Value;
         }
 
         public async Task<SlaInfoDto?> GetTicketSlaAsync(Guid ticketId)
         {
-            var row = await ProjectRows(_context.Tickets.Where(t => t.Id == ticketId))
+            var row = await ProjectRows(_context.Tickets.VisibleTo(_currentUser).Where(t => t.Id == ticketId))
                 .FirstOrDefaultAsync();
 
             return row is null ? null : _calculator.Calculate(ToContext(row));
@@ -103,9 +106,13 @@ namespace Helpdesk.Persistence.Services
         {
             var windowStart = DateTime.UtcNow.AddDays(-_settings.PerformanceWindowDays);
 
+            // A Support Engineer sees SLA figures for the tickets they can open; an Admin (and the
+            // background jobs) see all tickets.
+            var visible = _context.Tickets.VisibleTo(_currentUser);
+
             var query = includeRecentlyClosed
-                ? _context.Tickets.Where(t => !t.Status.IsClosed || t.CreatedOn >= windowStart)
-                : _context.Tickets.Where(t => !t.Status.IsClosed);
+                ? visible.Where(t => !t.Status.IsClosed || t.CreatedOn >= windowStart)
+                : visible.Where(t => !t.Status.IsClosed);
 
             var rows = await ProjectRows(query).ToListAsync();
 
@@ -144,16 +151,14 @@ namespace Helpdesk.Persistence.Services
                 PriorityCode = t.Priority.Code,
                 PrioritySlaHours = t.Priority.SlaHours,
                 CategoryName = t.Category.Name,
-                DepartmentName = _context.Users
-                    .Where(u => u.Id == t.CreatedByUserId)
-                    .Select(u => u.Department.Name)
-                    .FirstOrDefault(),
-                AssigneeName = _context.Users
-                    .Where(u => u.Id == t.AssignedToUserId)
-                    .Select(u => u.FirstName + " " + u.LastName)
-                    .FirstOrDefault(),
+                DepartmentName = t.CreatedByUser.Department.Name,
+                AssigneeName = t.AssignedToUser == null
+                    ? null
+                    : t.AssignedToUser.FirstName + " " + t.AssignedToUser.LastName,
                 CreatedOn = t.CreatedOn,
-                ModifiedOn = t.ModifiedOn
+                ModifiedOn = t.ModifiedOn,
+                DueDate = t.DueDate,
+                ResolvedOn = t.ResolvedOn
             });
         }
 
@@ -164,8 +169,10 @@ namespace Helpdesk.Persistence.Services
             PrioritySlaHours = row.PrioritySlaHours,
             DepartmentName = row.DepartmentName ?? string.Empty,
             CategoryName = row.CategoryName,
+            DueDate = row.DueDate,
             IsClosed = row.StatusIsClosed,
-            ClosedAt = row.StatusIsClosed ? row.ModifiedOn : null
+            // Tickets finished before ResolvedOn existed fall back to their last change time.
+            ClosedAt = row.StatusIsClosed ? row.ResolvedOn ?? row.ModifiedOn : null
         };
 
         private sealed class SlaRow
@@ -183,6 +190,8 @@ namespace Helpdesk.Persistence.Services
             public string? AssigneeName { get; set; }
             public DateTime CreatedOn { get; set; }
             public DateTime? ModifiedOn { get; set; }
+            public DateTime? DueDate { get; set; }
+            public DateTime? ResolvedOn { get; set; }
         }
     }
 }

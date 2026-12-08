@@ -1,3 +1,4 @@
+using Helpdesk.Domain.Common;
 using Helpdesk.Application.Common;
 using Helpdesk.Application.Features.Users.DTOs;
 using Helpdesk.Application.Interfaces;
@@ -9,7 +10,7 @@ namespace Helpdesk.API.Controllers
     [ApiController]
     [Route("api/[controller]")]
     [Authorize]
-    public class UsersController : ControllerBase
+    public class UsersController : ApiControllerBase
     {
         private readonly IUserService _userService;
         private readonly ICurrentUserService _currentUser;
@@ -25,21 +26,29 @@ namespace Helpdesk.API.Controllers
         // ---------- Admin-only user administration ----------
 
         [HttpGet]
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = RoleNames.Admin)]
         public async Task<IActionResult> GetUsers([FromQuery] UserListQueryDto query)
         {
             return ToResponse(await _userService.GetUsersAsync(query));
         }
 
         [HttpGet("{id:guid}")]
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = RoleNames.Admin)]
         public async Task<IActionResult> GetUser(Guid id)
         {
             return ToResponse(await _userService.GetUserByIdAsync(id));
         }
 
+        // An admin creates a user and chooses the role. (Self sign-up always creates an Employee.)
+        [HttpPost]
+        [Authorize(Roles = RoleNames.Admin)]
+        public async Task<IActionResult> CreateUser(CreateUserRequestDto request)
+        {
+            return ToResponse(await _userService.CreateUserAsync(request));
+        }
+
         [HttpPut("{id:guid}")]
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = RoleNames.Admin)]
         public async Task<IActionResult> UpdateUser(Guid id, UpdateUserRequestDto request)
         {
             return ToResponse(await _userService.UpdateUserAsync(id, request));
@@ -47,21 +56,21 @@ namespace Helpdesk.API.Controllers
 
         // Soft delete = deactivate. Records are never removed; reactivate via the edit endpoint.
         [HttpDelete("{id:guid}")]
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = RoleNames.Admin)]
         public async Task<IActionResult> DeactivateUser(Guid id)
         {
             return ToResponse(await _userService.SetActiveStatusAsync(id, false));
         }
 
         [HttpPut("{id:guid}/role")]
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = RoleNames.Admin)]
         public async Task<IActionResult> ChangeRole(Guid id, ChangeRoleRequestDto request)
         {
             return ToResponse(await _userService.ChangeRoleAsync(id, request.RoleId));
         }
 
         [HttpPut("{id:guid}/department")]
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = RoleNames.Admin)]
         public async Task<IActionResult> ChangeDepartment(Guid id, ChangeDepartmentRequestDto request)
         {
             return ToResponse(await _userService.ChangeDepartmentAsync(id, request.DepartmentId));
@@ -89,24 +98,6 @@ namespace Helpdesk.API.Controllers
         public async Task<IActionResult> UpdateProfile(UpdateProfileRequestDto request)
         {
             return ToResponse(await _userService.UpdateProfileAsync(_currentUser.UserId, request));
-        }
-
-        // ---------- Result -> HTTP mapping ----------
-
-        private IActionResult ToResponse<T>(Result<T> result)
-        {
-            return result.IsSuccess ? Ok(result.Data) : ToResponse((Result)result);
-        }
-
-        private IActionResult ToResponse(Result result)
-        {
-            return result.Status switch
-            {
-                ResultStatus.Success => Ok(),
-                ResultStatus.NotFound => NotFound(new { error = result.Error }),
-                ResultStatus.Conflict => Conflict(new { error = result.Error }),
-                _ => BadRequest(new { error = result.Error })
-            };
         }
     }
 }
