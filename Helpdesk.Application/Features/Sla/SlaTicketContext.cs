@@ -15,9 +15,13 @@ namespace Helpdesk.Application.Features.Sla
 
         public string CategoryName { get; set; } = string.Empty;
 
+        // The deadline saved on the ticket when it was created. When set it is used as-is,
+        // so a later change to the priority's SLA hours does not move an existing ticket's deadline.
+        public DateTime? DueDate { get; set; }
+
         public bool IsClosed { get; set; }
 
-        // When the ticket reached a closed status (proxied by ModifiedOn). Null while still open.
+        // When the ticket reached a finished status. Null while still open.
         public DateTime? ClosedAt { get; set; }
     }
 }

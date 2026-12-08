@@ -1,563 +1,253 @@
-﻿using Helpdesk.Application.Features.Tickets.DTOs;
+﻿using Helpdesk.Application.Configuration;
+using Helpdesk.Application.Features.Tickets.DTOs;
 using Helpdesk.Application.Interfaces;
 using Helpdesk.Domain.Common;
-using Helpdesk.Domain.Entities.Tickets;
 using Helpdesk.Infrastructure.Notifications;
 using Helpdesk.Infrastructure.Storage;
-using Helpdesk.Persistence.Contexts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Helpdesk.API.Controllers
 {
 
+    // Thin HTTP layer. The ticket rules (who can see, assign and move a ticket) are in TicketService.
     [ApiController]
     [Route("api/[controller]")]
     [Authorize]
-    public class TicketController : ControllerBase
+    public class TicketController : ApiControllerBase
     {
-        private readonly HelpdeskDbContext _context;
+        private readonly ITicketService _tickets;
         private readonly ICurrentUserService _currentUser;
         private readonly IFileStorageService _fileStorageService;
         private readonly INotificationService _notificationService;
-        private readonly IEmailNotificationService _emailNotificationService;
+
+        // Size limit and allowed file types come from appsettings.json ("Uploads").
+        private readonly UploadSettings _uploads;
 
         public TicketController(
-            HelpdeskDbContext context,
-            ICurrentUserService currentUser, IFileStorageService fileStorageService,INotificationService notificationService,
-            IEmailNotificationService emailNotificationService)
+            ITicketService tickets,
+            ICurrentUserService currentUser,
+            IFileStorageService fileStorageService,
+            INotificationService notificationService,
+            IOptions<UploadSettings> uploads)
         {
-            _context = context;
+            _tickets = tickets;
             _currentUser = currentUser;
             _fileStorageService = fileStorageService;
             _notificationService = notificationService;
-            _emailNotificationService = emailNotificationService;
+            _uploads = uploads.Value;
         }
 
         [HttpPost]
-        public async Task<IActionResult> CreateTicket(
-            TicketRequestDto request)
+        public async Task<IActionResult> CreateTicket(TicketRequestDto request)
         {
-            var openStatus = await _context.TicketStatuses
-                .FirstOrDefaultAsync(x => x.Code == "OPEN");
+            var result = await _tickets.CreateAsync(request);
 
-            if (openStatus == null)
-            {
-                return BadRequest("Open status not configured.");
-            }
-
-            var ticket = new Ticket
-            {
-                Id = Guid.NewGuid(),
-
-                TicketNumber =
-                    $"TKT-{DateTime.UtcNow:yyyyMMddHHmmss}",
-
-                Title = request.Title,
-
-                Description = request.Description,
-
-                StatusId = openStatus.Id,
-
-                PriorityId = request.PriorityId,
-
-                CategoryId = request.CategoryId,
-
-                CreatedByUserId = _currentUser.UserId,
-
-                CreatedOn = DateTime.UtcNow
-            };
-
-            _context.Tickets.Add(ticket);
-
-            await _context.SaveChangesAsync();
-
-            await _emailNotificationService.NotifyTicketCreatedAsync(ticket.Id);
-
-            return Ok(new
-            {
-                Message = "Ticket created successfully.",
-                TicketId = ticket.Id
-            });
+            return result.IsSuccess
+                ? CreatedAtAction(nameof(GetTicket), new { ticketId = result.Data!.Id }, result.Data)
+                : ToResponse(result);
         }
-
-
 
         [HttpGet]
-        public async Task<IActionResult> GetTickets(
-        [FromQuery] GetTicketsRequestDto request)
+        public async Task<IActionResult> GetTickets([FromQuery] GetTicketsRequestDto request)
         {
-            var query = _context.Tickets
-                .Include(x => x.Status)
-                .Include(x => x.Priority)
-                .Include(x => x.Category)
-                .AsQueryable();
+            return Ok(await _tickets.GetTicketsAsync(request));
+        }
 
-            // ROLE-BASED FILTERING
+        [HttpGet("{ticketId:guid}")]
+        public async Task<IActionResult> GetTicket(Guid ticketId)
+        {
+            return ToResponse(await _tickets.GetByIdAsync(ticketId));
+        }
 
-            if (_currentUser.Role == "Employee")
+        // Support Engineers a ticket can be assigned to.
+        [HttpGet("assignees")]
+        [Authorize(Roles = RoleNames.Staff)]
+        public async Task<IActionResult> GetAssignees()
+        {
+            return Ok(await _tickets.GetAssigneesAsync());
+        }
+
+        [HttpPut("{ticketId:guid}/assign")]
+        [Authorize(Roles = RoleNames.Staff)]
+        public async Task<IActionResult> AssignTicket(Guid ticketId, AssignTicketRequestDto request)
+        {
+            var result = await _tickets.AssignAsync(ticketId, request.AssignedToUserId);
+
+            if (result.IsSuccess)
             {
-                query = query.Where(x =>
-                    x.CreatedByUserId == _currentUser.UserId);
-            }
-            else if (_currentUser.Role == "Support Engineer")
-            {
-                query = query.Where(x =>
-                    x.AssignedToUserId == _currentUser.UserId);
-            }
+                var ticket = result.Data!;
 
-            // SEARCH
-
-            if (!string.IsNullOrWhiteSpace(request.Search))
-            {
-                query = query.Where(x =>
-                    x.Title.Contains(request.Search) ||
-                    x.Description.Contains(request.Search) ||
-                    x.TicketNumber.Contains(request.Search));
-            }
-
-            // STATUS FILTER
-
-            if (request.StatusId.HasValue)
-            {
-                query = query.Where(x =>
-                    x.StatusId == request.StatusId.Value);
-            }
-
-            // PRIORITY FILTER
-
-            if (request.PriorityId.HasValue)
-            {
-                query = query.Where(x =>
-                    x.PriorityId == request.PriorityId.Value);
-            }
-
-            // TOTAL COUNT
-
-            var totalCount = await query.CountAsync();
-
-            // PAGINATION
-
-            var tickets = await query
-                .OrderByDescending(x => x.CreatedOn)
-                .Skip((request.PageNumber - 1) * request.PageSize)
-                .Take(request.PageSize)
-                .Select(x => new TicketResponseDto
+                if (ticket.AssignedToUserId is { } assigneeId && assigneeId != _currentUser.UserId)
                 {
-                    Id = x.Id,
-                    TicketNumber = x.TicketNumber,
-                    Title = x.Title,
-                    Description = x.Description,
-                    StatusName = x.Status.Name,
-                    PriorityName = x.Priority.Name,
-                    CategoryName = x.Category.Name,
-                    RequesterName = _context.Users
-                        .Where(u => u.Id == x.CreatedByUserId)
-                        .Select(u => u.FirstName + " " + u.LastName)
-                        .FirstOrDefault(),
-                    AssigneeName = _context.Users
-                        .Where(u => u.Id == x.AssignedToUserId)
-                        .Select(u => u.FirstName + " " + u.LastName)
-                        .FirstOrDefault(),
-                    CommentCount = _context.TicketComments
-                        .Count(c => c.TicketId == x.Id),
-                    AttachmentCount = _context.TicketAttachments
-                        .Count(a => a.TicketId == x.Id),
-                    CreatedAt = x.CreatedOn,
-                    UpdatedAt = x.ModifiedOn
-                })
-                .ToListAsync();
+                    await _notificationService.SendTicketAssigned(
+                        assigneeId,
+                        Payload(ticket, $"Ticket {ticket.TicketNumber} was assigned to you."));
+                }
 
-            return Ok(new
-            {
-                Items = tickets,
-                TotalCount = totalCount,
-                PageNumber = request.PageNumber,
-                PageSize = request.PageSize,
-                TotalPages = (int)Math.Ceiling(totalCount / (double)request.PageSize)
-            });
-
-        }
-        [HttpPut("{ticketId}/assign")]
-        [Authorize(Roles = "Admin,Support Engineer")]
-        public async Task<IActionResult> AssignTicket(
-    Guid ticketId,
-    AssignTicketRequestDto request)
-        {
-            var ticket = await _context.Tickets
-                .Include(x => x.Status)
-                .FirstOrDefaultAsync(x => x.Id == ticketId);
-
-            if (ticket == null)
-            {
-                return NotFound("Ticket not found.");
-            }
-
-            var user = await _context.Users
-                .FirstOrDefaultAsync(x => x.Id == request.AssignedToUserId);
-
-            if (user == null)
-            {
-                return BadRequest("Assigned user not found.");
-            }
-
-            var assignedStatus = await _context.TicketStatuses
-                .FirstOrDefaultAsync(x => x.Code == "ASSIGNED");
-
-            if (assignedStatus == null)
-            {
-                return BadRequest("Assigned status not configured.");
-            }
-
-            ticket.AssignedToUserId = request.AssignedToUserId;
-
-            ticket.StatusId = assignedStatus.Id;
-
-            ticket.ModifiedOn = DateTime.UtcNow;
-
-            await _context.SaveChangesAsync();
-            await _notificationService
-    .SendTicketAssigned(
-        request.AssignedToUserId,
-        new
-        {
-            TicketId = ticket.Id,
-            TicketNumber = ticket.TicketNumber,
-            Message = "New ticket assigned"
-        });
-
-            await _emailNotificationService.NotifyTicketAssignedAsync(ticket.Id);
-
-            return Ok("Ticket assigned successfully.");
-        }
-        [HttpPut("{ticketId}/status")]
-        public async Task<IActionResult> UpdateStatus(
-    Guid ticketId,
-    UpdateTicketStatusRequestDto request)
-        {
-            var ticket = await _context.Tickets
-                .Include(x => x.Status)
-                .FirstOrDefaultAsync(x => x.Id == ticketId);
-
-            if (ticket == null)
-            {
-                return NotFound("Ticket not found.");
-            }
-
-            // EMPLOYEE CAN ONLY UPDATE OWN TICKETS
-
-            if (_currentUser.Role == "Employee" &&
-                ticket.CreatedByUserId != _currentUser.UserId)
-            {
-                return Forbid();
-            }
-
-            var newStatus = await _context.TicketStatuses
-                .FirstOrDefaultAsync(x => x.Id == request.StatusId);
-
-            if (newStatus == null)
-            {
-                return BadRequest("Invalid status.");
-            }
-
-            // SIMPLE WORKFLOW VALIDATION
-
-            if (ticket.Status.Code == "CLOSED")
-            {
-                return BadRequest(
-                    "Closed tickets cannot be modified.");
-            }
-
-            ticket.StatusId = request.StatusId;
-
-            ticket.ModifiedOn = DateTime.UtcNow;
-
-            await _context.SaveChangesAsync();
-
-            await _emailNotificationService.NotifyStatusChangedAsync(ticket.Id);
-
-            return Ok("Ticket status updated successfully.");
-        }
-
-        [HttpPost("{ticketId}/comments")]
-        public async Task<IActionResult> AddComment(
-    Guid ticketId,
-    AddCommentRequestDto request)
-        {
-            var ticket = await _context.Tickets
-                .FirstOrDefaultAsync(x => x.Id == ticketId);
-
-            if (ticket == null)
-            {
-                return NotFound("Ticket not found.");
-            }
-
-            // EMPLOYEE CANNOT ADD INTERNAL COMMENTS
-
-            if (_currentUser.Role == "Employee" &&
-                request.IsInternal)
-            {
-                return BadRequest(
-                    "Employees cannot add internal comments.");
-            }
-
-            var comment = new TicketComment
-            {
-                Id = Guid.NewGuid(),
-
-                TicketId = ticketId,
-
-                UserId = _currentUser.UserId,
-
-                Comment = request.Body,
-
-                IsInternal = request.IsInternal,
-
-                CreatedOn = DateTime.UtcNow
-            };
-
-            _context.TicketComments.Add(comment);
-
-            // AUDIT LOG
-
-            _context.AuditLogs.Add(new AuditLog
-            {
-                Id = Guid.NewGuid(),
-
-                EntityName = "Ticket",
-
-                EntityId = ticket.Id,
-
-                Action = "Comment Added",
-
-                Changes = request.Body,
-
-                PerformedByUserId = _currentUser.UserId,
-
-                CreatedOn = DateTime.UtcNow
-            });
-
-            await _context.SaveChangesAsync();
-
-            await _emailNotificationService.NotifyCommentAddedAsync(ticketId);
-
-            return Ok("Comment added successfully.");
-        }
-        [HttpGet("{ticketId}/comments")]
-        public async Task<IActionResult> GetComments(
-    Guid ticketId)
-        {
-            var query = _context.TicketComments
-                .Include(x => x.User)
-                .Where(x => x.TicketId == ticketId);
-
-            // EMPLOYEE CANNOT SEE INTERNAL COMMENTS
-
-            if (_currentUser.Role == "Employee")
-            {
-                query = query.Where(x => !x.IsInternal);
-            }
-
-            var comments = await query
-                .OrderBy(x => x.CreatedOn)
-                .Select(x => new TicketCommentResponseDto
+                if (ticket.RequesterId != _currentUser.UserId)
                 {
-                    Id = x.Id,
+                    await _notificationService.SendTicketUpdated(
+                        ticket.RequesterId,
+                        Payload(ticket, $"Ticket {ticket.TicketNumber} was assigned to {ticket.AssigneeName}."));
+                }
+            }
 
-                    TicketId = x.TicketId,
-
-                    AuthorName =
-                        x.User.FirstName + " " + x.User.LastName,
-
-                    AuthorRole = x.User.Role.Name,
-
-                    Body = x.Comment,
-
-                    IsInternal = x.IsInternal,
-
-                    CreatedAt = x.CreatedOn
-                })
-                .ToListAsync();
-
-            return Ok(comments);
+            return ToResponse(result);
         }
-        [HttpPost("{ticketId}/attachments")]
-        public async Task<IActionResult> UploadAttachment(
-    Guid ticketId,
-    IFormFile file)
+
+        [HttpPut("{ticketId:guid}/status")]
+        [Authorize(Roles = RoleNames.Staff)]
+        public async Task<IActionResult> UpdateStatus(Guid ticketId, UpdateTicketStatusRequestDto request)
+        {
+            var result = await _tickets.ChangeStatusAsync(ticketId, request.StatusId);
+
+            if (result.IsSuccess)
+            {
+                var ticket = result.Data!;
+                var payload = Payload(ticket, $"Ticket {ticket.TicketNumber} is now {ticket.StatusName}.");
+
+                foreach (var userId in OthersOn(ticket, includeRequester: true))
+                {
+                    await _notificationService.SendTicketUpdated(userId, payload);
+                }
+            }
+
+            return ToResponse(result);
+        }
+
+        [HttpPost("{ticketId:guid}/comments")]
+        public async Task<IActionResult> AddComment(Guid ticketId, AddCommentRequestDto request)
+        {
+            var result = await _tickets.AddCommentAsync(ticketId, request);
+
+            if (result.IsSuccess)
+            {
+                var ticket = (await _tickets.GetByIdAsync(ticketId)).Data;
+
+                if (ticket != null)
+                {
+                    var payload = Payload(ticket, $"New comment on ticket {ticket.TicketNumber}.");
+
+                    // An internal note must never reach the requester.
+                    foreach (var userId in OthersOn(ticket, includeRequester: !request.IsInternal))
+                    {
+                        await _notificationService.SendCommentAdded(userId, payload);
+                    }
+                }
+            }
+
+            return ToResponse(result);
+        }
+
+        [HttpGet("{ticketId:guid}/comments")]
+        public async Task<IActionResult> GetComments(Guid ticketId)
+        {
+            return ToResponse(await _tickets.GetCommentsAsync(ticketId));
+        }
+
+        [HttpPost("{ticketId:guid}/attachments")]
+        public async Task<IActionResult> UploadAttachment(Guid ticketId, IFormFile file)
         {
             if (file == null || file.Length == 0)
             {
-                return BadRequest("File is required.");
+                return Error(StatusCodes.Status400BadRequest, "Please choose a file.");
             }
 
-            // MAX 10MB
-
-            if (file.Length > 10 * 1024 * 1024)
+            if (file.Length > _uploads.MaxFileSizeBytes)
             {
-                return BadRequest(
-                    "File size cannot exceed 10MB.");
+                return Error(
+                    StatusCodes.Status400BadRequest,
+                    $"The file is larger than {_uploads.MaxFileSizeMb} MB.");
             }
 
-            var allowedExtensions = new[]
-            {
-        ".pdf",
-        ".png",
-        ".jpg",
-        ".jpeg",
-        ".docx",
-        ".xlsx"
-    };
+            // The content type the browser claims is ignored; the type comes from the allowed list.
+            var extension = Path.GetExtension(file.FileName);
 
-            var extension =
-                Path.GetExtension(file.FileName)
-                    .ToLower();
-
-            if (!allowedExtensions.Contains(extension))
+            if (!_uploads.AllowedTypes.TryGetValue(extension, out var contentType))
             {
-                return BadRequest("Invalid file type.");
+                return Error(
+                    StatusCodes.Status400BadRequest,
+                    $"This file type is not allowed. Allowed types: {string.Join(", ", _uploads.AllowedTypes.Keys)}.");
             }
 
-            var ticket = await _context.Tickets
-                .FirstOrDefaultAsync(x => x.Id == ticketId);
+            // Check access before anything is written to disk.
+            var allowed = await _tickets.CanAddAttachmentAsync(ticketId);
 
-            if (ticket == null)
+            if (!allowed.IsSuccess)
             {
-                return NotFound("Ticket not found.");
+                return ToResponse(allowed);
             }
 
-            var result =
-                await _fileStorageService.SaveFileAsync(file);
+            var stored = await _fileStorageService.SaveFileAsync(file);
 
-            var attachment = new TicketAttachment
-            {
-                Id = Guid.NewGuid(),
-
-                TicketId = ticketId,
-
-                OriginalFileName = file.FileName,
-
-                StoredFileName = result.StoredFileName,
-
-                FilePath = result.FilePath,
-
-                ContentType = file.ContentType,
-
-                FileSize = file.Length,
-
-                UploadedByUserId = _currentUser.UserId,
-
-                CreatedOn = DateTime.UtcNow
-            };
-
-            _context.TicketAttachments.Add(attachment);
-
-            await _context.SaveChangesAsync();
-
-            return Ok(new
-            {
-                Message = "File uploaded successfully.",
-
-                attachment.Id,
-
-                attachment.FilePath
-            });
+            return ToResponse(await _tickets.AddAttachmentAsync(
+                ticketId,
+                Path.GetFileName(file.FileName),
+                stored.StoredFileName,
+                stored.FilePath,
+                contentType,
+                file.Length));
         }
-        [HttpGet("{ticketId}/attachments")]
-        public async Task<IActionResult> GetAttachments(
-    Guid ticketId)
+
+        [HttpGet("{ticketId:guid}/attachments")]
+        public async Task<IActionResult> GetAttachments(Guid ticketId)
         {
-            var ticket = await _context.Tickets
-                .FirstOrDefaultAsync(x => x.Id == ticketId);
-
-            if (ticket == null)
-            {
-                return NotFound("Ticket not found.");
-            }
-
-            // EMPLOYEE CAN ONLY VIEW OWN TICKETS
-
-            if (_currentUser.Role == "Employee" &&
-                ticket.CreatedByUserId != _currentUser.UserId)
-            {
-                return Forbid();
-            }
-
-            var attachments = await _context.TicketAttachments
-                .Where(x => x.TicketId == ticketId)
-                .OrderByDescending(x => x.CreatedOn)
-                .Select(x => new TicketAttachmentResponseDto
-                {
-                    Id = x.Id,
-
-                    TicketId = x.TicketId,
-
-                    FileName = x.OriginalFileName,
-
-                    ContentType = x.ContentType,
-
-                    FileSize = x.FileSize,
-
-                    UploadedByName = _context.Users
-                        .Where(u => u.Id == x.UploadedByUserId)
-                        .Select(u => u.FirstName + " " + u.LastName)
-                        .FirstOrDefault(),
-
-                    UploadedAt = x.CreatedOn
-                })
-                .ToListAsync();
-
-            return Ok(attachments);
+            return ToResponse(await _tickets.GetAttachmentsAsync(ticketId));
         }
-        [HttpGet("{ticketId}/attachments/{attachmentId}/download")]
-        public async Task<IActionResult> DownloadAttachment(
-    Guid ticketId,
-    Guid attachmentId)
+
+        // The only way to read an uploaded file. Uploads are stored outside wwwroot.
+        [HttpGet("{ticketId:guid}/attachments/{attachmentId:guid}/download")]
+        public async Task<IActionResult> DownloadAttachment(Guid ticketId, Guid attachmentId)
         {
-            var ticket = await _context.Tickets
-                .FirstOrDefaultAsync(x => x.Id == ticketId);
+            var result = await _tickets.GetAttachmentFileAsync(ticketId, attachmentId);
 
-            if (ticket == null)
+            if (!result.IsSuccess)
             {
-                return NotFound("Ticket not found.");
+                return ToResponse(result);
             }
 
-            // EMPLOYEE CAN ONLY ACCESS OWN TICKETS
+            var fullPath = _fileStorageService.GetPhysicalPath(result.Data!.StoredFileName);
 
-            if (_currentUser.Role == "Employee" &&
-                ticket.CreatedByUserId != _currentUser.UserId)
+            if (fullPath == null)
             {
-                return Forbid();
+                return Error(StatusCodes.Status404NotFound, "The file is no longer on the server.");
             }
 
-            var attachment = await _context.TicketAttachments
-                .FirstOrDefaultAsync(x =>
-                    x.Id == attachmentId &&
-                    x.TicketId == ticketId);
+            return PhysicalFile(fullPath, result.Data.ContentType, result.Data.FileName);
+        }
 
-            if (attachment == null)
+        [HttpGet("{ticketId:guid}/history")]
+        public async Task<IActionResult> GetHistory(Guid ticketId)
+        {
+            return ToResponse(await _tickets.GetHistoryAsync(ticketId));
+        }
+
+        private static object Payload(TicketResponseDto ticket, string message) => new
+        {
+            TicketId = ticket.Id,
+            ticket.TicketNumber,
+            Message = message
+        };
+
+        // The requester and the assignee, minus whoever made the change (they already know).
+        private IEnumerable<Guid> OthersOn(TicketResponseDto ticket, bool includeRequester)
+        {
+            var me = _currentUser.UserId;
+            var people = new List<Guid>();
+
+            if (includeRequester)
             {
-                return NotFound("Attachment not found.");
+                people.Add(ticket.RequesterId);
             }
 
-            var fullPath = Path.Combine(
-                Directory.GetCurrentDirectory(),
-                "wwwroot",
-                attachment.FilePath);
-
-            if (!System.IO.File.Exists(fullPath))
+            if (ticket.AssignedToUserId is { } assigneeId)
             {
-                return NotFound("Physical file not found.");
+                people.Add(assigneeId);
             }
 
-            var fileBytes =
-                await System.IO.File.ReadAllBytesAsync(fullPath);
-
-            return File(
-                fileBytes,
-                attachment.ContentType,
-                attachment.OriginalFileName);
+            return people.Where(id => id != me).Distinct();
         }
     }
 }

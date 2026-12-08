@@ -1,10 +1,5 @@
 ﻿using Helpdesk.Domain.Common;
 using Helpdesk.Domain.Entities.Identity;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Helpdesk.Domain.Entities.Tickets
 {
@@ -12,17 +7,15 @@ namespace Helpdesk.Domain.Entities.Tickets
     {
         public Guid TicketId { get; set; }
 
-        public Ticket Ticket { get; set; }
+        public Ticket Ticket { get; set; } = null!;
 
         public Guid UserId { get; set; }
 
-        public User User { get; set; }
+        public User User { get; set; } = null!;
 
-        public string Comment { get; set; }
+        public string Comment { get; set; } = string.Empty;
 
-        // INTERNAL = engineer/admin only
-        // PUBLIC = visible to employee
-
+        // Internal notes are seen by support staff only, never by the requester.
         public bool IsInternal { get; set; }
     }
 }

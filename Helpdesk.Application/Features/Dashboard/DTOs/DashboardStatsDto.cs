@@ -4,6 +4,12 @@ namespace Helpdesk.Application.Features.Dashboard.DTOs
     {
         public int TotalTickets { get; set; }
 
+        // Not finished yet: every status that is not Resolved or Closed.
+        public int ActiveTickets { get; set; }
+
+        // Active tickets nobody has picked up.
+        public int UnassignedTickets { get; set; }
+
         public int OpenTickets { get; set; }
 
         public int AssignedTickets { get; set; }

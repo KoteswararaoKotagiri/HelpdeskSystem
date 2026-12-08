@@ -1,9 +1,12 @@
 using Helpdesk.Application.Interfaces;
+using Helpdesk.Domain.Common;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Helpdesk.API.Controllers
 {
+    // Dashboard figures. Every number covers only the tickets the signed-in user may see
+    // (the same rule as the ticket list), except the admin overview, which is for admins only.
     [ApiController]
     [Route("api/[controller]")]
     [Authorize]
@@ -38,6 +41,13 @@ namespace Helpdesk.API.Controllers
         public async Task<IActionResult> GetRecentTickets()
         {
             return Ok(await _dashboardService.GetRecentTicketsAsync());
+        }
+
+        [HttpGet("admin-overview")]
+        [Authorize(Roles = RoleNames.Admin)]
+        public async Task<IActionResult> GetAdminOverview()
+        {
+            return Ok(await _dashboardService.GetAdminOverviewAsync());
         }
     }
 }

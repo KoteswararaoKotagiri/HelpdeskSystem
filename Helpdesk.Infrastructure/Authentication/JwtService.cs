@@ -2,13 +2,9 @@
 using Helpdesk.Domain.Entities.Identity;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
-using System;
-using System.Collections.Generic;
 using System.IdentityModel.Tokens.Jwt;
-using System.Linq;
 using System.Security.Claims;
 using System.Text;
-using System.Threading.Tasks;
 
 namespace Helpdesk.Infrastructure.Authentication
 {
@@ -22,15 +18,17 @@ namespace Helpdesk.Infrastructure.Authentication
             _jwtSettings = jwtSettings.Value;
         }
 
-        public string GenerateToken(User user, string role)
+        public (string Token, DateTime ExpiresAt) GenerateToken(User user, string role)
         {
+            // In the token these appear as "nameid", "email", "name" and "role"
+            // (the Angular app reads those four in core/auth/auth.service.ts).
             var claims = new List<Claim>
-        {
-            new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
-            new Claim(JwtRegisteredClaimNames.Email, user.Email),
-            new Claim(ClaimTypes.Role, role),
-            new Claim("FirstName", user.FirstName)
-        };
+            {
+                new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
+                new Claim(JwtRegisteredClaimNames.Email, user.Email),
+                new Claim(JwtRegisteredClaimNames.Name, $"{user.FirstName} {user.LastName}"),
+                new Claim(ClaimTypes.Role, role)
+            };
 
             var key = new SymmetricSecurityKey(
                 Encoding.UTF8.GetBytes(_jwtSettings.Key));
@@ -49,8 +47,7 @@ namespace Helpdesk.Infrastructure.Authentication
                 expires: expires,
                 signingCredentials: credentials);
 
-            return new JwtSecurityTokenHandler()
-                .WriteToken(token);
+            return (new JwtSecurityTokenHandler().WriteToken(token), expires);
         }
     }
 }

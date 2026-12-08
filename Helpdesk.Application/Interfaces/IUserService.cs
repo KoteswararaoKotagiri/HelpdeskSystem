@@ -11,6 +11,8 @@ namespace Helpdesk.Application.Interfaces
 
         Task<Result<UserDetailDto>> GetUserByIdAsync(Guid id);
 
+        Task<Result<UserDetailDto>> CreateUserAsync(CreateUserRequestDto request);
+
         Task<Result<UserDetailDto>> UpdateUserAsync(Guid id, UpdateUserRequestDto request);
 
         Task<Result<UserDetailDto>> SetActiveStatusAsync(Guid id, bool isActive);

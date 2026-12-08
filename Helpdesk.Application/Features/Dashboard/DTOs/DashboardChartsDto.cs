@@ -20,6 +20,9 @@ namespace Helpdesk.Application.Features.Dashboard.DTOs
     {
         public string Label { get; set; } = string.Empty;
 
+        // Colour from the master data, for the status and priority charts. Null for the others.
+        public string? Color { get; set; }
+
         public int Value { get; set; }
     }
 }

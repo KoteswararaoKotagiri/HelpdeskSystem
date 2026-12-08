@@ -1,10 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
-
-namespace Helpdesk.Application.Features.Tickets.DTOs
+﻿namespace Helpdesk.Application.Features.Tickets.DTOs
 {
     public class TicketCommentResponseDto
     {
@@ -12,11 +6,11 @@ namespace Helpdesk.Application.Features.Tickets.DTOs
 
         public Guid TicketId { get; set; }
 
-        public string Body { get; set; }
+        public string Body { get; set; } = string.Empty;
 
-        public string AuthorName { get; set; }
+        public string AuthorName { get; set; } = string.Empty;
 
-        public string AuthorRole { get; set; }
+        public string AuthorRole { get; set; } = string.Empty;
 
         public bool IsInternal { get; set; }
 

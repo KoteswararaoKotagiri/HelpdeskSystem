@@ -361,3 +361,8 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+
+# HelpDesk: files users upload to tickets (kept outside wwwroot, never committed)
+Helpdesk.API/App_Data/
+# The Angular UI is a separate git repository (github.com/KoteswararaoKotagiri/angular-helpdesk) cloned into this folder.
+angular-helpdesk/

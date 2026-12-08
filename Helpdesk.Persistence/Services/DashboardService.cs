@@ -1,9 +1,7 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading.Tasks;
 using Helpdesk.Application.Features.Dashboard.DTOs;
 using Helpdesk.Application.Interfaces;
+using Helpdesk.Domain.Common;
+using Helpdesk.Domain.Entities.Tickets;
 using Helpdesk.Persistence.Contexts;
 using Microsoft.EntityFrameworkCore;
 
@@ -14,25 +12,23 @@ namespace Helpdesk.Persistence.Services
     // the Application layer, matching the existing IJwtService / ICurrentUserService pattern.
     public class DashboardService : IDashboardService
     {
-        // Status / priority codes match the seed data (DbInitializer) and the existing TicketController usage.
-        private const string StatusOpen = "OPEN";
-        private const string StatusAssigned = "ASSIGNED";
-        private const string StatusInProgress = "IN_PROGRESS";
-        private const string StatusResolved = "RESOLVED";
-        private const string StatusClosed = "CLOSED";
-        private const string PriorityCritical = "CRITICAL";
-
         private readonly HelpdeskDbContext _context;
+        private readonly ICurrentUserService _currentUser;
 
-        public DashboardService(HelpdeskDbContext context)
+        public DashboardService(HelpdeskDbContext context, ICurrentUserService currentUser)
         {
             _context = context;
+            _currentUser = currentUser;
         }
+
+        // Every figure covers only the tickets the signed-in user may see:
+        // an Employee gets numbers for their own tickets, an Admin for all of them.
+        private IQueryable<Ticket> VisibleTickets => _context.Tickets.VisibleTo(_currentUser);
 
         public async Task<DashboardStatsDto> GetStatsAsync()
         {
             // One grouped query for all status counts, then map by code in memory.
-            var statusCounts = await _context.Tickets
+            var statusCounts = await VisibleTickets
                 .GroupBy(t => t.Status.Code)
                 .Select(g => new { Code = g.Key, Count = g.Count() })
                 .ToListAsync();
@@ -40,24 +36,30 @@ namespace Helpdesk.Persistence.Services
             int CountFor(string code) =>
                 statusCounts.FirstOrDefault(x => x.Code == code)?.Count ?? 0;
 
-            var criticalTickets = await _context.Tickets
-                .CountAsync(t => t.Priority.Code == PriorityCritical);
+            var criticalTickets = await VisibleTickets
+                .CountAsync(t => t.Priority.Code == TicketPriorityCodes.Critical);
 
-            // SLA breach: still open (not closed) and elapsed hours since creation exceed the priority SLA.
+            var activeTickets = await VisibleTickets
+                .CountAsync(t => !t.Status.IsClosed);
+
+            var unassignedTickets = await VisibleTickets
+                .CountAsync(t => !t.Status.IsClosed && t.AssignedToUserId == null);
+
+            // SLA breach: not finished and past the deadline saved on the ticket.
             var now = DateTime.UtcNow;
-            var slaBreaches = await _context.Tickets
-                .CountAsync(t =>
-                    !t.Status.IsClosed &&
-                    EF.Functions.DateDiffHour(t.CreatedOn, now) > t.Priority.SlaHours);
+            var slaBreaches = await VisibleTickets
+                .CountAsync(t => !t.Status.IsClosed && t.DueDate != null && t.DueDate < now);
 
             return new DashboardStatsDto
             {
                 TotalTickets = statusCounts.Sum(x => x.Count),
-                OpenTickets = CountFor(StatusOpen),
-                AssignedTickets = CountFor(StatusAssigned),
-                InProgressTickets = CountFor(StatusInProgress),
-                ResolvedTickets = CountFor(StatusResolved),
-                ClosedTickets = CountFor(StatusClosed),
+                ActiveTickets = activeTickets,
+                UnassignedTickets = unassignedTickets,
+                OpenTickets = CountFor(TicketStatusCodes.Open),
+                AssignedTickets = CountFor(TicketStatusCodes.Assigned),
+                InProgressTickets = CountFor(TicketStatusCodes.InProgress),
+                ResolvedTickets = CountFor(TicketStatusCodes.Resolved),
+                ClosedTickets = CountFor(TicketStatusCodes.Closed),
                 CriticalTickets = criticalTickets,
                 SlaBreaches = slaBreaches
             };
@@ -65,22 +67,22 @@ namespace Helpdesk.Persistence.Services
 
         public async Task<DashboardChartsDto> GetChartsAsync()
         {
-            var byStatus = await _context.Tickets
-                .GroupBy(t => t.Status.Name)
-                .Select(g => new ChartPointDto { Label = g.Key, Value = g.Count() })
+            var byStatus = await VisibleTickets
+                .GroupBy(t => new { t.Status.Name, t.Status.Color, t.Status.Sequence })
+                .OrderBy(g => g.Key.Sequence)
+                .Select(g => new ChartPointDto { Label = g.Key.Name, Color = g.Key.Color, Value = g.Count() })
                 .ToListAsync();
 
-            var byPriority = await _context.Tickets
-                .GroupBy(t => t.Priority.Name)
-                .Select(g => new ChartPointDto { Label = g.Key, Value = g.Count() })
+            var byPriority = await VisibleTickets
+                .GroupBy(t => new { t.Priority.Name, t.Priority.Color, t.Priority.SortOrder })
+                .OrderBy(g => g.Key.SortOrder)
+                .Select(g => new ChartPointDto { Label = g.Key.Name, Color = g.Key.Color, Value = g.Count() })
                 .ToListAsync();
 
-            // Tickets have no department of their own; group by the requester's (creator's) department.
-            var byDepartment = await (
-                from ticket in _context.Tickets
-                join user in _context.Users on ticket.CreatedByUserId equals user.Id
-                group ticket by user.Department.Name into g
-                select new ChartPointDto { Label = g.Key, Value = g.Count() })
+            // Tickets have no department of their own; group by the requester's department.
+            var byDepartment = await VisibleTickets
+                .GroupBy(t => t.CreatedByUser.Department.Name)
+                .Select(g => new ChartPointDto { Label = g.Key, Value = g.Count() })
                 .ToListAsync();
 
             return new DashboardChartsDto
@@ -93,100 +95,75 @@ namespace Helpdesk.Persistence.Services
             };
         }
 
+        // Recent activity comes from the ticket history (audit log): created, assigned,
+        // status changed, comment added, file added. Internal notes are hidden from non-staff.
         public async Task<IReadOnlyList<ActivityItemDto>> GetRecentActivityAsync(int count = 20)
         {
-            var created = await _context.Tickets
-                .OrderByDescending(t => t.CreatedOn)
-                .Take(count)
-                .Select(t => new ActivityItemDto
-                {
-                    ActivityType = "Ticket Created",
-                    TicketNumber = t.TicketNumber,
-                    UserName = _context.Users
-                        .Where(u => u.Id == t.CreatedByUserId)
-                        .Select(u => u.FirstName + " " + u.LastName)
-                        .FirstOrDefault(),
-                    Description = "Ticket \"" + t.Title + "\" was created",
-                    Timestamp = t.CreatedOn
-                })
-                .ToListAsync();
+            var seesInternalNotes = _currentUser.Role is RoleNames.Admin or RoleNames.SupportEngineer;
 
-            var comments = await _context.TicketComments
-                .OrderByDescending(c => c.CreatedOn)
-                .Take(count)
-                .Select(c => new ActivityItemDto
+            return await (
+                from log in _context.AuditLogs
+                where log.EntityName == TicketActions.EntityName
+                    && (seesInternalNotes || log.Action != TicketActions.InternalNoteAdded)
+                join ticket in VisibleTickets on log.EntityId equals ticket.Id
+                join user in _context.Users on log.PerformedByUserId equals user.Id
+                orderby log.CreatedOn descending
+                select new ActivityItemDto
                 {
-                    ActivityType = "Comment Added",
-                    TicketNumber = c.Ticket.TicketNumber,
-                    UserName = c.User.FirstName + " " + c.User.LastName,
-                    Description = "A comment was added",
-                    Timestamp = c.CreatedOn
+                    ActivityType = log.Action,
+                    TicketId = ticket.Id,
+                    TicketNumber = ticket.TicketNumber,
+                    UserName = user.FirstName + " " + user.LastName,
+                    Description = log.Changes,
+                    Timestamp = log.CreatedOn
                 })
-                .ToListAsync();
-
-            var attachments = await _context.TicketAttachments
-                .OrderByDescending(a => a.CreatedOn)
                 .Take(count)
-                .Select(a => new ActivityItemDto
-                {
-                    ActivityType = "Attachment Uploaded",
-                    TicketNumber = a.Ticket.TicketNumber,
-                    UserName = a.UploadedByUser.FirstName + " " + a.UploadedByUser.LastName,
-                    Description = a.OriginalFileName + " was uploaded",
-                    Timestamp = a.CreatedOn
-                })
                 .ToListAsync();
+        }
 
-            // Assignment and status-change events are sourced from the audit log
-            // (EntityName = "Ticket"). Comment audit rows are excluded to avoid double counting.
-            var audits = await _context.AuditLogs
-                .Where(a => a.EntityName == "Ticket" && a.Action != "Comment Added")
-                .OrderByDescending(a => a.CreatedOn)
-                .Take(count)
-                .Select(a => new ActivityItemDto
-                {
-                    ActivityType = a.Action,
-                    TicketNumber = _context.Tickets
-                        .Where(t => t.Id == a.EntityId)
-                        .Select(t => t.TicketNumber)
-                        .FirstOrDefault(),
-                    UserName = _context.Users
-                        .Where(u => u.Id == a.PerformedByUserId)
-                        .Select(u => u.FirstName + " " + u.LastName)
-                        .FirstOrDefault(),
-                    Description = a.Changes,
-                    Timestamp = a.CreatedOn
-                })
-                .ToListAsync();
+        public async Task<AdminOverviewDto> GetAdminOverviewAsync()
+        {
+            var now = DateTime.UtcNow;
 
-            return created
-                .Concat(comments)
-                .Concat(attachments)
-                .Concat(audits)
-                .OrderByDescending(a => a.Timestamp)
-                .Take(count)
-                .ToList();
+            return new AdminOverviewDto
+            {
+                TotalUsers = await _context.Users.CountAsync(),
+                ActiveUsers = await _context.Users.CountAsync(u => u.IsActive),
+                UsersByRole = await _context.Users
+                    .GroupBy(u => u.Role.Name)
+                    .OrderBy(g => g.Key)
+                    .Select(g => new ChartPointDto { Label = g.Key, Value = g.Count() })
+                    .ToListAsync(),
+                Roles = await _context.Roles.CountAsync(r => !r.IsDeleted),
+                Departments = await _context.Departments.CountAsync(d => !d.IsDeleted),
+                Categories = await _context.TicketCategories.CountAsync(c => !c.IsDeleted),
+                Priorities = await _context.TicketPriorities.CountAsync(p => !p.IsDeleted),
+                Statuses = await _context.TicketStatuses.CountAsync(s => !s.IsDeleted),
+                TotalTickets = await _context.Tickets.CountAsync(),
+                ActiveTickets = await _context.Tickets.CountAsync(t => !t.Status.IsClosed),
+                UnassignedTickets = await _context.Tickets.CountAsync(t => !t.Status.IsClosed && t.AssignedToUserId == null),
+                OverdueTickets = await _context.Tickets.CountAsync(t => !t.Status.IsClosed && t.DueDate != null && t.DueDate < now)
+            };
         }
 
         public async Task<IReadOnlyList<RecentTicketDto>> GetRecentTicketsAsync(int count = 10)
         {
-            return await _context.Tickets
+            return await VisibleTickets
                 .OrderByDescending(t => t.CreatedOn)
                 .Take(count)
                 .Select(t => new RecentTicketDto
                 {
+                    TicketId = t.Id,
                     TicketNumber = t.TicketNumber,
                     Title = t.Title,
                     Status = t.Status.Name,
+                    StatusColor = t.Status.Color,
                     Priority = t.Priority.Name,
-                    Requester = _context.Users
-                        .Where(u => u.Id == t.CreatedByUserId)
-                        .Select(u => u.FirstName + " " + u.LastName)
-                        .FirstOrDefault(),
-                    Assignee = _context.Users
-                        .Where(u => u.Id == t.AssignedToUserId)
-                        .Select(u => u.FirstName + " " + u.LastName)
-                        .FirstOrDefault(),
+                    PriorityColor = t.Priority.Color,
+                    Requester = t.CreatedByUser.FirstName + " " + t.CreatedByUser.LastName,
+                    Assignee = t.AssignedToUser == null
+                        ? null
+                        : t.AssignedToUser.FirstName + " " + t.AssignedToUser.LastName,
                     CreatedDate = t.CreatedOn
                 })
                 .ToListAsync();
@@ -197,7 +174,7 @@ namespace Helpdesk.Persistence.Services
             // Tickets created per day for the last 7 days, zero-filled for days with no tickets.
             var weekStart = DateTime.UtcNow.Date.AddDays(-6);
 
-            var raw = await _context.Tickets
+            var raw = await VisibleTickets
                 .Where(t => t.CreatedOn >= weekStart)
                 .GroupBy(t => t.CreatedOn.Date)
                 .Select(g => new { Day = g.Key, Count = g.Count() })
@@ -219,7 +196,7 @@ namespace Helpdesk.Persistence.Services
             var monthStart = new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1)
                 .AddMonths(-11);
 
-            var raw = await _context.Tickets
+            var raw = await VisibleTickets
                 .Where(t => t.CreatedOn >= monthStart)
                 .GroupBy(t => new { t.CreatedOn.Year, t.CreatedOn.Month })
                 .Select(g => new { g.Key.Year, g.Key.Month, Count = g.Count() })

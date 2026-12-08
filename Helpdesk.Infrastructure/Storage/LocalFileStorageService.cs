@@ -1,46 +1,36 @@
 ﻿using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Helpdesk.Infrastructure.Storage
 {
 
+    // Uploads are kept in App_Data, outside wwwroot, so the web server never hands them out
+    // as static files. The only way to read one is the ticket download endpoint, which checks
+    // that the user may see the ticket. (Hangfire:Cleanup:UploadsPath points at the same folder.)
     public class LocalFileStorageService : IFileStorageService
     {
-        private readonly IWebHostEnvironment _environment;
+        private readonly string _uploadsFolder;
 
         public LocalFileStorageService(
             IWebHostEnvironment environment)
         {
-            _environment = environment;
+            _uploadsFolder = Path.Combine(
+                environment.ContentRootPath,
+                "App_Data",
+                "uploads",
+                "tickets");
         }
 
         public async Task<(string StoredFileName, string FilePath)>
             SaveFileAsync(IFormFile file)
         {
-            // WebRootPath is null when wwwroot doesn't exist yet; fall back to contentRoot/wwwroot.
-            var webRoot = _environment.WebRootPath
-                ?? Path.Combine(_environment.ContentRootPath, "wwwroot");
-
-            var uploadsFolder = Path.Combine(
-                webRoot,
-                "uploads",
-                "tickets");
-
-            if (!Directory.Exists(uploadsFolder))
-            {
-                Directory.CreateDirectory(uploadsFolder);
-            }
+            Directory.CreateDirectory(_uploadsFolder);
 
             var storedFileName =
-                $"{Guid.NewGuid()}{Path.GetExtension(file.FileName)}";
+                $"{Guid.NewGuid()}{Path.GetExtension(file.FileName).ToLowerInvariant()}";
 
             var fullPath = Path.Combine(
-                uploadsFolder,
+                _uploadsFolder,
                 storedFileName);
 
             using var stream = new FileStream(
@@ -53,6 +43,16 @@ namespace Helpdesk.Infrastructure.Storage
                 $"uploads/tickets/{storedFileName}";
 
             return (storedFileName, relativePath);
+        }
+
+        public string? GetPhysicalPath(string storedFileName)
+        {
+            // GetFileName drops any folder part, so a stored name can never point outside the uploads folder.
+            var fullPath = Path.Combine(
+                _uploadsFolder,
+                Path.GetFileName(storedFileName));
+
+            return File.Exists(fullPath) ? fullPath : null;
         }
     }
 }

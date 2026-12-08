@@ -1,22 +1,18 @@
 ﻿using Helpdesk.Domain.Common;
 using Helpdesk.Domain.Entities.Masters;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Helpdesk.Domain.Entities.Identity
 {
     public class User : BaseEntity
     {
-        public string FirstName { get; set; }
+        public string FirstName { get; set; } = string.Empty;
 
-        public string LastName { get; set; }
+        public string LastName { get; set; } = string.Empty;
 
-        public string Email { get; set; }
+        // Always stored trimmed and in lower case.
+        public string Email { get; set; } = string.Empty;
 
-        public string PasswordHash { get; set; }
+        public string PasswordHash { get; set; } = string.Empty;
 
         public Guid RoleId { get; set; }
 
@@ -24,8 +20,10 @@ namespace Helpdesk.Domain.Entities.Identity
 
         public bool IsActive { get; set; }
 
-        public Role Role { get; set; }
+        public DateTime? LastLoginAt { get; set; }
 
-        public Department Department { get; set; }
+        public Role Role { get; set; } = null!;
+
+        public Department Department { get; set; } = null!;
     }
 }

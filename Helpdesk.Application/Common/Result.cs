@@ -5,10 +5,11 @@ namespace Helpdesk.Application.Common
         Success,
         NotFound,
         Invalid,
-        Conflict
+        Conflict,
+        Forbidden
     }
 
-    // Lightweight result so the Application layer can signal outcomes (not-found / invalid / conflict)
+    // Lightweight result so the Application layer can signal outcomes (not-found / invalid / conflict / forbidden)
     // and thin controllers can map them to the correct HTTP status without throwing for control flow.
     public class Result
     {
@@ -25,6 +26,8 @@ namespace Helpdesk.Application.Common
         public static Result Invalid(string error) => new() { Status = ResultStatus.Invalid, Error = error };
 
         public static Result Conflict(string error) => new() { Status = ResultStatus.Conflict, Error = error };
+
+        public static Result Forbidden(string error) => new() { Status = ResultStatus.Forbidden, Error = error };
     }
 
     public class Result<T> : Result
@@ -38,5 +41,10 @@ namespace Helpdesk.Application.Common
         public static new Result<T> Invalid(string error) => new() { Status = ResultStatus.Invalid, Error = error };
 
         public static new Result<T> Conflict(string error) => new() { Status = ResultStatus.Conflict, Error = error };
+
+        public static new Result<T> Forbidden(string error) => new() { Status = ResultStatus.Forbidden, Error = error };
+
+        // Carries a failure over to another result type (for example Result -> Result<T>).
+        public static Result<T> Failure(Result other) => new() { Status = other.Status, Error = other.Error };
     }
 }

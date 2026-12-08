@@ -1,11 +1,6 @@
 ﻿using Helpdesk.Application.Interfaces;
 using Microsoft.AspNetCore.Http;
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Security.Claims;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Helpdesk.Infrastructure.Authentication
 {
@@ -20,12 +15,17 @@ namespace Helpdesk.Infrastructure.Authentication
         }
 
         public Guid UserId =>
-            Guid.Parse(
+            UserIdOrNull
+            ?? throw new Exception("User Id not found");
+
+        public Guid? UserIdOrNull =>
+            Guid.TryParse(
                 _httpContextAccessor.HttpContext?
                     .User?
-                    .FindFirstValue(ClaimTypes.NameIdentifier)
-                ??
-                throw new Exception("User Id not found"));
+                    .FindFirstValue(ClaimTypes.NameIdentifier),
+                out var userId)
+                ? userId
+                : null;
 
         public string Email =>
             _httpContextAccessor.HttpContext?
@@ -38,5 +38,8 @@ namespace Helpdesk.Infrastructure.Authentication
                 .User?
                 .FindFirstValue(ClaimTypes.Role)
             ?? string.Empty;
+
+        public bool IsBackground =>
+            _httpContextAccessor.HttpContext is null;
     }
 }

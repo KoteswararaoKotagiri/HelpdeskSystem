@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Helpdesk.Application.Common;
 using Helpdesk.Application.Features.AuditLogs.DTOs;
 using Helpdesk.Application.Interfaces;
+using Helpdesk.Domain.Common;
 using Helpdesk.Persistence.Contexts;
 using Microsoft.EntityFrameworkCore;
 
@@ -19,6 +20,15 @@ namespace Helpdesk.Persistence.Services
         public AuditLogService(HelpdeskDbContext context)
         {
             _context = context;
+        }
+
+        public async Task<IReadOnlyList<string>> GetActionsAsync()
+        {
+            return await _context.AuditLogs
+                .Select(a => a.Action)
+                .Distinct()
+                .OrderBy(action => action)
+                .ToListAsync();
         }
 
         public async Task<PagedResult<AuditLogDto>> GetAuditLogsAsync(AuditLogQueryDto query)
@@ -88,6 +98,17 @@ namespace Helpdesk.Persistence.Services
                 .Select(u => new { u.Id, FullName = u.FirstName + " " + u.LastName })
                 .ToDictionaryAsync(u => u.Id, u => u.FullName);
 
+            // Ticket rows show the ticket number instead of an id nobody can read.
+            var ticketIds = pageRows
+                .Where(r => r.EntityName == TicketActions.EntityName)
+                .Select(r => r.EntityId)
+                .Distinct()
+                .ToList();
+            var ticketNumbersById = await _context.Tickets
+                .Where(t => ticketIds.Contains(t.Id))
+                .Select(t => new { t.Id, t.TicketNumber })
+                .ToDictionaryAsync(t => t.Id, t => t.TicketNumber);
+
             var items = pageRows
                 .Select(r => new AuditLogDto
                 {
@@ -97,9 +118,8 @@ namespace Helpdesk.Persistence.Services
                     Action = r.Action,
                     EntityName = r.EntityName,
                     EntityId = r.EntityId,
-                    OldValue = null,
-                    NewValue = r.Changes,
-                    IpAddress = null,
+                    EntityLabel = ticketNumbersById.TryGetValue(r.EntityId, out var ticketNumber) ? ticketNumber : string.Empty,
+                    Description = r.Changes,
                     CreatedOn = r.CreatedOn
                 })
                 .ToList();

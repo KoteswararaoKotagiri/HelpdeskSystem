@@ -34,7 +34,9 @@ namespace Helpdesk.Infrastructure.Sla
                 ? AddDuration(start, TimeSpan.FromMinutes(policy.ResponseMinutes), policy.UseBusinessHours)
                 : null;
 
-            var resolutionDue = AddDuration(start, TimeSpan.FromHours(resolutionHours), policy.UseBusinessHours);
+            // A deadline saved on the ticket wins; otherwise work it out from the SLA hours.
+            var resolutionDue = ticket.DueDate
+                ?? AddDuration(start, TimeSpan.FromHours(resolutionHours), policy.UseBusinessHours);
 
             var now = DateTime.UtcNow;
             var reference = ticket.IsClosed ? (ticket.ClosedAt ?? now) : now;

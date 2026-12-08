@@ -1,3 +1,4 @@
+using Helpdesk.Domain.Common;
 using Helpdesk.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -6,8 +7,8 @@ namespace Helpdesk.API.Controllers
 {
     [ApiController]
     [Route("api/[controller]")]
-    [Authorize(Roles = "Admin,Support Engineer")]
-    public class SlaController : ControllerBase
+    [Authorize(Roles = RoleNames.Staff)]
+    public class SlaController : ApiControllerBase
     {
         private readonly ISlaService _slaService;
 
@@ -20,7 +21,7 @@ namespace Helpdesk.API.Controllers
         public async Task<IActionResult> GetTicketSla(Guid ticketId)
         {
             var sla = await _slaService.GetTicketSlaAsync(ticketId);
-            return sla is null ? NotFound(new { error = "Ticket not found." }) : Ok(sla);
+            return sla is null ? Error(StatusCodes.Status404NotFound, "Ticket not found.") : Ok(sla);
         }
 
         [HttpGet("breaches")]
